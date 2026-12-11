@@ -23,7 +23,7 @@ Track changes in the [Canonical Snap Store](https://snapcraft.io) — new snaps,
 
 ## How It Works
 
-A Cloudflare Worker syncs the full snap catalogue every 15 minutes via cron, storing snapshots in a D1 database. Changes are detected by comparing each sync against the previous state. A separate daily job syncs snap-to-category mappings.
+A Cloudflare Worker queries the public snap catalogue every 15 minutes via cron, storing snapshots in a D1 database. Changes are detected by comparing each sync against the previous state. A separate daily job syncs snap-to-category mappings.
 
 The same Worker serves all HTML pages, RSS feeds, the sitemap, and the API.
 

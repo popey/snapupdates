@@ -125,7 +125,7 @@ to the existing daily sync; no historical category membership is invented.
 Show current availability separately from lifetime tracking and unknown checks.
 Never derive available as `tracked - missing`: unchecked records would silently
 inflate it. `/api/stats.totalSnaps` retains its existing lifetime meaning for
-compatibility; new explicit fields drive the new banner. Include availability
+compatibility; new explicit fields drive the stats bar. Include availability
 fields on snap and recent-change JSON responses. Preserve RSS release history
 and sitemap detail URLs; these still point to valid historical pages.
 
@@ -161,3 +161,29 @@ and a second stable count are outside this change.
    Old code ignores those tables; note that its old headline would return.
 
 Do not run a production migration or deploy as part of preparing the PR.
+
+## Implementation validation
+
+- 33 tests cover migration preservation, separate release/availability history,
+  confirmation, restoration, request failures, guarded writes and transaction
+  rollback, bounded concurrency, cron dispatch, malformed/partial pagination,
+  status counts, all public renderers, APIs and unmigrated previews.
+- Worker and test TypeScript checks, CSS build, packaging, and spec verification
+  pass. The PR also runs the repository's CI and Cloudflare build checks.
+- An isolated preview database was populated from a production export and the
+  documented migration command was applied successfully. A full real sync on
+  December 11 completed at 17:49 UTC with 12,301 distinct observations. Its
+  first pass over absent tracked entries brought confirmed available records to
+  12,449 of 13,998 tracked records; 1,549 remained unconfirmed pending 404
+  confirmation or lacked a confirmed released revision. These are scoped,
+  time-dependent observations, not a fixed expected catalogue size.
+- The real `oasis-rampart-lords` probe returned its first structured 404 at
+  17:46:46 UTC and a second at 18:01:48 UTC. The preview persisted exactly one
+  transition to missing, retained the first detection timestamp, and scheduled
+  its next check seven days later. Other queued confirmations continue in
+  bounded cron batches.
+- Desktop and mobile browser checks cover normal live pages, grey missing
+  headers, struck-through listing names, compact unavailable text, preserved
+  history, and the absence of availability banners and per-record badges.
+- The preview runs bounded availability checks against its own database. The
+  production schema and Worker remain unchanged; deployment is a separate step.

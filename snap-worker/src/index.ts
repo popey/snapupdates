@@ -1,4 +1,4 @@
-// @specstamp {"spec":"5bc29f95e096","code":"81f3efcf5cc4","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
+// @specstamp {"spec":"5bc29f95e096","code":"d45bede9bfed","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
 import { AVAILABILITY_CRON, availabilityCounts, catalogueReader, checkAvailability, observeAvailable, probeInfo, queueAbsentStatements, type StoreAvailability } from './availability';
 import { loadActivity, renderActivity, preserveActivityRange } from './activity';
 export interface Env {
@@ -1620,7 +1620,7 @@ export default {
       <div class="row">
         <div class="col-8">
           <h1>About Snap Store Updates</h1>
-          <p>Snap Store Updates tracks changes in the <a href="https://snapcraft.io">Canonical Snap Store</a>. It syncs the full snap catalogue every 15 minutes and records what's new and what's changed.</p>
+          <p>Snap Store Updates tracks changes in the <a href="https://snapcraft.io">Canonical Snap Store</a>. It queries the public snap catalogue every 15 minutes and records what's new and what's changed.</p>
 
           <h2>Features</h2>
           <ul>
@@ -1633,7 +1633,7 @@ export default {
           </ul>
 
           <h2>How it works</h2>
-          <p>The site syncs the full catalogue from the public Snap Store API every 15 minutes and retains historical snap records, including apps no longer available. The headline counts confirmed available tracked snaps across all release risks; missing and unconfirmed records are shown separately. Discovery uses the latest track on amd64, while availability checks cover released tracks and architectures of known snaps. This is not a complete census of the Store. Category mappings are synced daily. There's no account or login required &mdash; it's a read-only view of what's happening in the store.</p>
+          <p>The site queries the public Snap Store API every 15 minutes and retains historical snap records, including apps no longer available. The headline counts confirmed available tracked snaps across all release risks; missing and unconfirmed records are shown separately. Discovery uses the latest track on amd64, while availability checks cover released tracks and architectures of known snaps. This is not a complete census of the Store. Category mappings are synced daily. There's no account or login required &mdash; it's a read-only view of what's happening in the store.</p>
 
           <h2>Activity charts</h2>
           <p>Charts use UTC calendar days, including the partial current day. New and updated counts show distinct snaps detected per day in completed syncs, rather than their publication dates. The initial catalogue import is excluded from new counts. Days without a completed sync have unknown activity. Ever tracked counts all snaps first seen, including those no longer in the store; it is a historical total, not current availability. Missing status requires two structured Store API 404s at least 15 minutes apart. Missing snaps are rechecked weekly and restored when they return. A detail page may show a current 404 while background confirmation is pending. The cause of disappearance is not inferred. Charts cover the available tracking history and refresh on subsequent page loads after syncs, subject to the five-minute page cache.</p>
