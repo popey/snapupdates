@@ -125,10 +125,11 @@ The chart remains cumulative first-seen history, explicitly “Ever tracked”.
 Reconstructing past availability from today's status would fabricate history.
 The daily new/updated series remains historical release activity.
 
-Headline scope is awaiting stakeholder confirmation: all-risk available tracked
-snaps (recommended, preserving current discovery scope), or a separate stable
-headline requiring stable-release observations. Neither should be called the
-exact total number of snaps in the entire Store.
+The stakeholder selected **all-risk available snaps**, clearly labelled. Preserve
+current discovery scope; known snaps reachable through v2 info may have releases
+on other tracks/architectures. The headline is “Available tracked snaps (all
+risks)”, not the total number of snaps in the entire Store. Stable-only discovery
+and a second stable count are outside this change.
 
 ## Delivery and rollout
 

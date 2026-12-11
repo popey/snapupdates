@@ -42,9 +42,9 @@ See [investigation and rollout plan](../docs/missing-snaps-investigation.md).
   snapshot; available + missing + unknown = ever tracked. Do not subtract only
   missing from the lifetime total. Retain `/api/stats.totalSnaps` as lifetime
   for API compatibility and add clearly named availability counts.
-- Keep the existing all-risk discovery scope unless the stakeholder chooses a
-  stable headline; document scope and that this is the known tracked catalogue,
-  not a global Store census. Headline choice is pending confirmation.
+- Keep the existing all-risk discovery scope. The stakeholder chose the headline
+  “Available tracked snaps (all risks)”; document that this is the known tracked
+  catalogue, not a global Store census or a stable-only count.
 - Render missing status on every snap representation: homepage table, new and
   updated cards, search, publisher/category grids and preview icons, detail
   pages, and snap/recent-change API responses. Use explicit text plus grey
