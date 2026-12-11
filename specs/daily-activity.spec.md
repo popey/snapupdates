@@ -2,14 +2,14 @@
 name: Daily catalogue activity charts
 description: Historical totals and daily snap activity on the three activity pages.
 targets:
-  - ../snap-worker/src/index.ts
   - ../snap-worker/src/activity.ts
   - ../snap-worker/test/index.spec.ts
 ---
 
 # Daily catalogue activity charts
 
-Requirements confirmed by stakeholder; selectable ranges added.
+Requirements confirmed by stakeholder; selectable ranges added. Page integration
+and current availability counts are covered by [Snap Store availability](snap-availability.spec.md).
 
 - Place the homepage chart below the stats banner in the main content, above
   the recent changes on `/`, above the new
@@ -26,8 +26,9 @@ Requirements confirmed by stakeholder; selectable ranges added.
   Show both activity series on `/`, only new on `/new`, and only updated on
   `/updated`. Include a legend and dates.
 - Define total as the cumulative number of snaps first seen by the end of each
-  day, matching the banner's count of tracked database records. Removed store
-  entries remain tracked, as they do today.
+  day, labelled “Ever tracked” in the legend, axis, tooltips and accessible labels.
+  Removed entries remain in this historical total. The banner separately shows
+  current availability as defined in [Snap Store availability](snap-availability.spec.md).
 - Define new and updated activity by the UTC day the tracker recorded each
   change in completed syncs, counting distinct snaps per day and change type. Exclude the initial
   catalogue import from new activity so it does not appear as thousands of new

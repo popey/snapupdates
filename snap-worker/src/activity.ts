@@ -1,4 +1,4 @@
-// @specstamp {"spec":"fd2438b01c79","code":"da4f3dceb437","spec_path":"specs/daily-activity.spec.md","date":"2026-10-15"}
+// @specstamp {"spec":"313dc1cca100","code":"d5c9b8575839","spec_path":"specs/daily-activity.spec.md","date":"2026-12-11"}
 export interface ActivityDay {
  date: string;
  total: number;
@@ -60,13 +60,13 @@ export function renderActivity(days: ActivityDay[], mode: 'all' | 'new' | 'updat
   const bars = days.map((d, i) => series.map((s, j) => d[s] === null ? '' : `<rect x="${x(i) - step * .4 + j * step * .8 / series.length}" y="${ay(d[s]!)}" width="${step * .8 / series.length}" height="${280 - ay(d[s]!)}" fill="${colours[s]}"/>`).join('')).join('');
   const points = days.map((d, i) => `${x(i)},${ty(d.total)}`).join(' ');
   const hits = days.map((d, i) => {
-   const label = `${d.date}: Total ${d.total}; ${series.map(s => `${s} ${d[s] === null ? 'no completed sync' : d[s]}`).join('; ')}`;
+   const label = `${d.date}: Ever tracked ${d.total}; ${series.map(s => `${s} ${d[s] === null ? 'no completed sync' : d[s]}`).join('; ')}`;
    const boxX = Math.max(70, Math.min(x(i) - 110, 720));
-   return `<g class="activity-day" tabindex="0" role="img" aria-label="${label}"><title>${label}</title><rect x="${70 + i * step}" y="45" width="${step}" height="240" fill="transparent"/><g class="activity-tooltip" pointer-events="none"><rect x="${boxX}" y="55" width="230" height="${50 + series.length * 22}" fill="white" stroke="#666"/><text x="${boxX + 10}" y="76">${d.date}</text><text x="${boxX + 10}" y="98">Total: ${d.total.toLocaleString('en-GB')}</text>${series.map((s,j) => `<text x="${boxX + 10}" y="${120 + j * 22}">${s === 'new' ? 'New' : 'Updated'}: ${d[s] === null ? 'No completed sync' : d[s]!.toLocaleString('en-GB')}</text>`).join('')}</g></g>`;
+   return `<g class="activity-day" tabindex="0" role="img" aria-label="${label}"><title>${label}</title><rect x="${70 + i * step}" y="45" width="${step}" height="240" fill="transparent"/><g class="activity-tooltip" pointer-events="none"><rect x="${boxX}" y="55" width="230" height="${50 + series.length * 22}" fill="white" stroke="#666"/><text x="${boxX + 10}" y="76">${d.date}</text><text x="${boxX + 10}" y="98">Ever tracked: ${d.total.toLocaleString('en-GB')}</text>${series.map((s,j) => `<text x="${boxX + 10}" y="${120 + j * 22}">${s === 'new' ? 'New' : 'Updated'}: ${d[s] === null ? 'No completed sync' : d[s]!.toLocaleString('en-GB')}</text>`).join('')}</g></g>`;
   }).join('');
-  chart = `<p><span style="color:#0e8420">━━ Total tracked</span> ${series.map(s => `<span style="color:${colours[s]}">■ ${s === 'new' ? 'New' : 'Updated'}</span>`).join(' &nbsp; ')}</p>
-  <div style="overflow-x:auto"><svg class="activity-chart" viewBox="0 0 1020 330" style="width:100%;min-width:600px" role="group" aria-label="Daily snap activity. Total on left axis; daily activity on right axis.">
-  <text x="70" y="22">Total tracked</text><text x="950" y="22" text-anchor="end">Daily activity</text>
+  chart = `<p><span style="color:#0e8420">━━ Ever tracked</span> ${series.map(s => `<span style="color:${colours[s]}">■ ${s === 'new' ? 'New' : 'Updated'}</span>`).join(' &nbsp; ')}</p>
+  <div style="overflow-x:auto"><svg class="activity-chart" viewBox="0 0 1020 330" style="width:100%;min-width:600px" role="group" aria-label="Daily snap activity. Ever tracked on left axis; daily activity on right axis.">
+  <text x="70" y="22">Ever tracked</text><text x="950" y="22" text-anchor="end">Daily activity</text>
   ${[0,.25,.5,.75,1].map(f => `<path d="M70 ${280-f*230} H950" stroke="#ddd"/><text x="62" y="${285-f*230}" text-anchor="end">${Math.round(totalMax*f)}</text><text x="958" y="${285-f*230}">${Math.round(activityMax*f)}</text>`).join('')}
   ${bars}<polyline points="${points}" fill="none" stroke="#0e8420" stroke-width="3"/>${days.length === 1 ? `<circle cx="${x(0)}" cy="${ty(days[0].total)}" r="4" fill="#0e8420"/>` : ''}
   <text x="70" y="315">${days[0].date}</text><text x="950" y="315" text-anchor="end">${days[days.length-1].date}</text>${hits}</svg></div>

@@ -16,7 +16,8 @@ Track changes in the [Canonical Snap Store](https://snapcraft.io) — new snaps,
 - **Snap Detail** — screenshots, version history with revision tracking, metadata, and external links
 - **Search** — full-text search across all snaps
 - **RSS Feeds** — per-snap, per-publisher, per-category, or firehose
-- **Daily Activity Charts** — total tracked snaps and daily new/updated counts, with 7, 30, 90 day, 1 year, 2 year, and all-time views; hover or focus for values
+- **Availability** — available, missing, and unconfirmed counts; grey missing entries with retained history
+- **Daily Activity Charts** — ever-tracked snaps and daily new/updated counts, with 7, 30, 90 day, 1 year, 2 year, and all-time views; hover or focus for values
 - **No JavaScript** — fully server-rendered HTML and SVG charts (except nav toggle)
 - **Mobile Friendly** — responsive layout using Canonical's [Vanilla Framework](https://vanillaframework.io)
 
@@ -26,7 +27,7 @@ A Cloudflare Worker syncs the full snap catalogue every 15 minutes via cron, sto
 
 The same Worker serves all HTML pages, RSS feeds, the sitemap, and the API.
 
-Activity charts use UTC calendar days and count distinct snaps detected in completed syncs, excluding the initial catalogue import from new activity. The total is the cumulative number of snaps first seen, including entries no longer in the store. Days without a completed sync have unknown activity. Chart windows stop at the available history and refresh on subsequent page loads after syncs, subject to the five-minute page cache.
+Activity charts use UTC calendar days and count distinct snaps detected in completed syncs, excluding the initial catalogue import from new activity. The “Ever tracked” total is the cumulative number of snaps first seen, including entries no longer in the store. It is separate from the headline “Available tracked snaps (all risks)”. Discovery uses all risks on the latest track for amd64; availability checks cover released tracks and architectures of already-known snaps. These counts are not a complete Store census. Days without a completed sync have unknown activity. Chart windows stop at the available history and refresh on subsequent page loads after syncs, subject to the five-minute page cache.
 
 ## Tech Stack
 
@@ -97,7 +98,59 @@ The Worker is deployed to Cloudflare via `npm run deploy`. You'll need:
 - `CLOUDFLARE_ACCOUNT_ID` set as an environment variable
 - `SYNC_SECRET` configured via `wrangler secret put SYNC_SECRET`
 
-Cron triggers (every 15 min for catalogue sync, daily at 03:00 UTC for category sync) are configured in `wrangler.jsonc`.
+Cron triggers (every 15 min for catalogue sync, daily at 03:00 UTC for category sync,
+and every five minutes at minutes 2, 7, …, 57 for availability checks) are configured
+in `wrangler.jsonc`.
+
+### Upgrading an existing database for availability tracking
+
+Back up the database, then apply the additive migration **before** deploying the
+new Worker (commands from `snap-worker/`):
+
+```sh
+npx wrangler d1 export snap-catalogue --remote --output=snapshot.sql
+npx wrangler d1 migrations apply snap-catalogue --remote
+npm run deploy
+```
+
+For local development use `--local` instead of `--remote`. A fresh database still
+starts with `schema.sql`; applying the migration afterwards is harmless. The
+migration adds independent availability tables and a read view. It does not
+change snaps, release history, or legacy import formats. Old Worker versions can
+be restored without dropping the new tables, although their old headline count
+will return.
+
+The first successful catalogue sync marks positive observations and queues
+absent records. Until then, old/imported records are explicitly unconfirmed.
+Checks process up to 40 due snaps per invocation. Two structured v2 info 404s at
+least 15 minutes apart establish “Missing from Store”; timeouts, 429s, 5xx and
+malformed responses do not. Returning snaps restore automatically, including
+when their version has not changed. Missing snaps are rechecked weekly; known
+reachable snaps absent from search daily. No cause of disappearance is inferred.
+
+An authenticated `POST /api/check-availability` with the existing
+`Authorization: Bearer <SYNC_SECRET>` header runs one bounded batch when needed.
+It never scans the whole catalogue in one request. Inspect progress with:
+
+```sql
+SELECT status, COUNT(*) FROM snap_availability GROUP BY status;
+SELECT COUNT(*) AS due, MIN(next_check_at) AS oldest_due
+FROM snap_availability WHERE next_check_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+SELECT s.package_name, a.* FROM snap_availability a
+JOIN snaps s USING (snap_id) WHERE s.package_name = 'oasis-rampart-lords';
+```
+
+`/api/stats` retains `totalSnaps` as the lifetime count and adds `availableSnaps`,
+`missingSnaps`, `unknownSnaps`, and `lastAvailabilityCheck`. The three status counts
+sum to the lifetime count. Pages can lag changes by the existing five-minute
+cache. A preview against an unmigrated database reports all records unconfirmed
+without writing to it; a detail-page live check can still show a grey 404 notice
+and remove the Store action. That notice is read-only evidence, not background
+confirmation. An isolated migrated preview database is needed to demonstrate
+persisted counts and confirmed missing cards.
+
+The [investigation and rollout plan](docs/missing-snaps-investigation.md) records
+scope, API evidence, limitations, and the validation strategy.
 
 ## Pages
 

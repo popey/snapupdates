@@ -31,7 +31,7 @@
 		"API_BASE_URL": "https://api.snapcraft.io/api/v1/snaps/search"
 	},
 	"triggers": {
-		"crons": ["*/15 * * * *", "0 3 * * *"]
+		"crons": ["*/15 * * * *", "0 3 * * *", "2-57/5 * * * *"]
 	},
 	// Routes will be configured via Cloudflare dashboard or wrangler deploy
 }

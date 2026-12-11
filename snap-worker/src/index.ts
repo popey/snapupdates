@@ -1,12 +1,13 @@
-// @specstamp {"spec":"fd2438b01c79","code":"fe4f6447476b","spec_path":"specs/daily-activity.spec.md","date":"2026-10-15"}
+// @specstamp {"spec":"6809cf8069ab","code":"f1313952e0bd","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
+import { AVAILABILITY_CRON, availabilityCounts, catalogueReader, checkAvailability, observeAvailable, probeInfo, queueAbsentStatements, type StoreAvailability } from './availability';
 import { loadActivity, renderActivity, preserveActivityRange } from './activity';
 export interface Env {
 	DB: D1Database;
 	API_BASE_URL: string;
-	SYNC_SECRET: string;
+	SYNC_SECRET?: string;
 }
 
-interface Snap {
+interface Snap extends StoreAvailability {
 	snap_id: string;
 	package_name: string;
 	title: string | null;
@@ -30,7 +31,7 @@ interface Snap {
 	raw_json: string | null;
 }
 
-interface SnapHistory {
+interface SnapHistory extends StoreAvailability {
 	id: number;
 	snap_id: string;
 	package_name: string;
@@ -90,6 +91,31 @@ function escapeHtml(text: string | null | undefined): string {
 		.replace(/>/g, '&gt;')
 		.replace(/"/g, '&quot;')
 		.replace(/'/g, '&#039;');
+}
+
+type AvailabilityDisplay = Partial<StoreAvailability>;
+function availabilityClass(snap: AvailabilityDisplay): string {
+    return snap.store_status === 'missing' || snap.store_first_404_at ? ' snap--missing' : '';
+}
+function availabilityBadge(snap: AvailabilityDisplay): string {
+    if (snap.store_status === 'available') return '';
+    const text = snap.store_status === 'missing' ? 'Missing from Store' :
+        snap.store_first_404_at ? 'Store returned 404 — confirmation pending' : 'Availability unconfirmed';
+    return `<span class="snap-availability">${text}</span>`;
+}
+function availabilityNotice(snap: Snap): string {
+    const missing = snap.store_status === 'missing';
+    const notFound = Boolean(snap.store_first_404_at);
+    const heading = missing ? 'Missing from Store' : notFound ? 'Not currently found in the Store' :
+        snap.store_status === 'available' ? 'Available in the Store' : 'Availability unconfirmed';
+    const description = missing ? 'The Store returned 404 on repeated checks. This historical record is retained; the reason for removal is not known.' :
+        notFound ? 'The Store returned 404. Confirmation is pending; this app may have been unpublished or made unavailable. Its recorded details and release history are retained below.' :
+        snap.store_status === 'available' ? 'The Store reports a released version of this snap.' :
+        'Availability has not been confirmed. Recorded details below do not guarantee that this snap can currently be installed.';
+    return `<div class="availability-notice${availabilityClass(snap)}" role="note"><strong>${heading}</strong><p>${description}</p>
+      ${snap.store_missing_since ? `<p>First detected missing: ${formatDate(snap.store_missing_since)}</p>` : ''}
+      ${snap.store_last_seen_at ? `<p>Last confirmed available: ${formatDate(snap.store_last_seen_at)}</p>` : `<p>Last recorded in catalogue: ${formatDate(snap.last_seen_at)}</p>`}
+      ${snap.store_checked_at ? `<p>Last background check: ${formatDate(snap.store_checked_at)}</p>` : ''}</div>`;
 }
 
 function safeHref(url: string | undefined): string | undefined {
@@ -237,6 +263,12 @@ function renderLayout(title: string, content: string, activePage: string = '', r
     .snap-badge { display: inline-block; padding: 2px 10px; border-radius: 14px; font-size: .875rem; }
     .snap-badge--new { background: #0e8420; color: #fff; }
     .snap-badge--updated { background: #24598f; color: #fff; }
+    .snap--missing { background: #f2f2f2; color: #454545; }
+    .snap--missing a { color: #454545; }
+    .snap--missing .snap-icon, .snap--missing img { filter: grayscale(1); }
+    .snap-availability { display: block; width: fit-content; margin: .4rem 0; padding: .15rem .45rem; background: #e5e5e5; color: #333; font-size: .8rem; border-radius: .2rem; }
+    .availability-notice { padding: 1rem; margin: 1rem 0; border-left: 4px solid #666; }
+    .availability-notice p { margin: .4rem 0 0; }
     .snap-header { display: flex; gap: 1.5rem; align-items: flex-start; }
     .snap-card-inner { display: flex; gap: .75rem; align-items: flex-start; }
     .snap-links a { display: inline-block; padding: .375rem .75rem; background: #f7f7f7; border-radius: .25rem; font-size: .875rem; text-decoration: none; margin: .25rem .25rem .25rem 0; }
@@ -390,18 +422,25 @@ async function syncSnaps(env: Env): Promise<{ new: number; updated: number; tota
 	}
 
 	const seenSnapIds = new Set<string>();
+	const visitedPages = new Set<string>();
 	const headers: Record<string, string> = { 'Snap-Device-Series': '16' };
 	let page = 0;
 	let nextUrl: string | null = `${API_BASE}?scope=wide&confinement=strict,classic&page=${page}&size=${PAGE_SIZE}`;
 
 	while (nextUrl) {
+        const pageUrl = new URL(nextUrl);
+        const baseUrl = new URL(API_BASE);
+        if (pageUrl.origin !== baseUrl.origin || pageUrl.pathname !== baseUrl.pathname || pageUrl.username || pageUrl.password ||
+            visitedPages.has(pageUrl.href) || visitedPages.size >= 1000) throw new Error('Invalid catalogue pagination');
+        visitedPages.add(pageUrl.href);
 		let response: Response;
 		let retries = 0;
 
 		while (retries < RETRY_DELAYS.length) {
-			response = await fetch(nextUrl, { headers });
+			response = await fetch(nextUrl, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
 
 			if (response.status === 429) {
+                await response.body?.cancel();
 				console.log(`Rate limited, waiting ${RETRY_DELAYS[retries]}ms...`);
 				await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS[retries]));
 				retries++;
@@ -419,12 +458,14 @@ async function syncSnaps(env: Env): Promise<{ new: number; updated: number; tota
 		}
 
 		const data: ApiResponse & { _links?: { next?: { href?: string } } } = await response!.json();
-		const snaps: ApiSnap[] = data._embedded?.['clickindex:package'] || [];
-		nextUrl = data._links?.next?.href || null;
-
-		if (snaps.length === 0) {
-			break;
-		}
+		const snaps = data?._embedded?.['clickindex:package'];
+        if (!Array.isArray(snaps) || !snaps.every(s => s && typeof s.snap_id === 'string' && s.snap_id &&
+            typeof s.package_name === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(s.package_name))) {
+            throw new Error('Invalid catalogue page');
+        }
+        if (data._links?.next && typeof data._links.next.href !== 'string') throw new Error('Invalid next page');
+        nextUrl = data._links?.next?.href || null;
+        if (!snaps.length && (nextUrl || !seenSnapIds.size)) throw new Error('Unexpected empty catalogue page');
 
 		const batch: D1PreparedStatement[] = [];
 
@@ -573,6 +614,7 @@ async function syncSnaps(env: Env): Promise<{ new: number; updated: number; tota
 			await env.DB.batch(batch.slice(i, i + DB_BATCH_SIZE));
 		}
 
+        await observeAvailable(env.DB, snaps.map(s => s.snap_id), now);
 		console.log(`Page ${page} done, ${snaps.length} snaps, ${batch.length} DB ops batched, ${seenSnapIds.size} unique total`);
 		page++;
 
@@ -584,10 +626,11 @@ async function syncSnaps(env: Env): Promise<{ new: number; updated: number; tota
 	const totalSnaps = seenSnapIds.size;
 	const completedAt = new Date().toISOString();
 
-	await env.DB
-		.prepare('UPDATE sync_runs SET completed_at = ?, total_snaps = ?, new_snaps = ?, updated_snaps = ?, status = ? WHERE id = ?')
-		.bind(completedAt, totalSnaps, newSnaps, updatedSnaps, 'completed', syncRunId)
-		.run();
+	await env.DB.batch([
+        ...queueAbsentStatements(env.DB, now, completedAt),
+        env.DB.prepare('UPDATE sync_runs SET completed_at = ?, total_snaps = ?, new_snaps = ?, updated_snaps = ?, status = ? WHERE id = ?')
+            .bind(completedAt, totalSnaps, newSnaps, updatedSnaps, 'completed', syncRunId),
+    ]);
 
 	return { new: newSnaps, updated: updatedSnaps, total: totalSnaps };
 	} catch (error) {
@@ -794,7 +837,7 @@ function generateRSS(changes: SnapHistory[], requestUrl: URL, feedTitle = 'Snap 
 // ============================================================================
 
 function generateIndexContent(
-	stats: { totalSnaps: number; newToday: number; updatedToday: number; lastSync: string | null },
+	stats: { availableSnaps: number; missingSnaps: number; unknownSnaps: number; totalSnaps: number; newToday: number; updatedToday: number; lastSync: string | null },
 	recentChanges: SnapHistory[],
 	page: number,
 	totalPages: number,
@@ -816,8 +859,8 @@ function generateIndexContent(
 		const publishedDate = change.date_published ? new Date(change.date_published) : null;
 		const isNewToStore = publishedDate && publishedDate > oneDayAgo;
 		const badgeType = isNewToStore ? 'new' : 'updated';
-		return `<tr>
-              <td data-heading="Snap">${snapIcon(change.icon_url)}<a href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a><br><small><a href="/publisher/${escapeHtml(change.origin || '')}" style="color:#666">${escapeHtml(change.publisher || 'Unknown')}</a>${publisherBadge(change.developer_validation)}</small></td>
+		return `<tr class="${availabilityClass(change).trim()}">
+              <td data-heading="Snap">${snapIcon(change.icon_url)}<a href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a>${availabilityBadge(change)}<br><small><a href="/publisher/${escapeHtml(change.origin || '')}" style="color:#666">${escapeHtml(change.publisher || 'Unknown')}</a>${publisherBadge(change.developer_validation)}</small></td>
               <td data-heading="Change"><span class="snap-badge snap-badge--${badgeType}">${badgeType}</span></td>
               <td data-heading="Version"><code>${formatSingleVersion(change.new_version || change.old_version, change.new_revision)}</code></td>
               <td data-heading="When">${timeAgo(snapDate)}<br><small>${formatDate(snapDate)}</small></td>
@@ -829,7 +872,10 @@ function generateIndexContent(
       <div class="row">
         <div class="col-12">
           <div class="stat-bar">
-            <span><strong>${stats.totalSnaps.toLocaleString()}</strong> snaps tracked</span>
+            <span><strong>${stats.availableSnaps.toLocaleString()}</strong> available tracked snaps (all risks)</span>
+            <span><strong>${stats.missingSnaps.toLocaleString()}</strong> missing from Store</span>
+            <span><strong>${stats.unknownSnaps.toLocaleString()}</strong> availability unconfirmed</span>
+            <span><strong>${stats.totalSnaps.toLocaleString()}</strong> ever tracked</span>
             <span><strong class="${stats.newToday > 0 ? 'stat-positive' : ''}">${stats.newToday}</strong> new today</span>
             <span><strong>${stats.updatedToday}</strong> updated today</span>
             <span>Synced <strong>${timeAgo(stats.lastSync)}</strong></span>
@@ -911,11 +957,11 @@ function generateSnapCardGrid(snaps: Snap[], heading: string, page = 1, totalPag
       <div class="row">
         ${snaps.map(snap => `
         <div class="col-3 col-medium-3 col-small-4">
-          <div class="p-card">
+          <div class="p-card${availabilityClass(snap)}">
             <div class="snap-card-inner">
               ${snapIcon(snap.icon_url, 'large')}
               <div>
-                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>
+                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>${availabilityBadge(snap)}
                 <small><a href="/publisher/${escapeHtml(snap.origin || '')}" style="color:#666">${escapeHtml(snap.publisher || 'Unknown')}</a>${publisherBadge(snap.developer_validation)}</small>
               </div>
             </div>
@@ -950,11 +996,11 @@ function generateUpdatedContent(changes: SnapHistory[], page = 1, totalPages = 1
       <div class="row">
         ${changes.map(change => `
         <div class="col-3 col-medium-3 col-small-4">
-          <div class="p-card">
+          <div class="p-card${availabilityClass(change)}">
             <div class="snap-card-inner">
               ${snapIcon(change.icon_url, 'large')}
               <div>
-                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a></h3>
+                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a></h3>${availabilityBadge(change)}
                 <small><a href="/publisher/${escapeHtml(change.origin || '')}" style="color:#666">${escapeHtml(change.publisher || 'Unknown')}</a>${publisherBadge(change.developer_validation)}</small>
               </div>
             </div>
@@ -994,11 +1040,11 @@ function generateSearchContent(query: string, results: Snap[]): string {
       <div class="row">
         ${results.map(snap => `
         <div class="col-6 col-medium-3 col-small-4">
-          <div class="p-card">
+          <div class="p-card${availabilityClass(snap)}">
             <div class="snap-card-inner">
               ${snapIcon(snap.icon_url, 'large')}
               <div>
-                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>
+                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>${availabilityBadge(snap)}
                 <p class="u-no-margin--bottom"><small>${escapeHtml(snap.summary || '')}</small></p>
                 <p class="u-no-margin--bottom"><small><a href="/publisher/${escapeHtml(snap.origin || '')}" style="color:#666">${escapeHtml(snap.publisher || 'Unknown')}</a> &middot; <code>${escapeHtml(snap.version || '')}</code></small></p>
               </div>
@@ -1014,17 +1060,17 @@ function generateSearchContent(query: string, results: Snap[]): string {
     </section>`;
 }
 
-function publisherSnapIcon(snap: { package_name: string; title: string | null; icon_url: string | null }): string {
-	const label = escapeHtml(snap.title || snap.package_name);
+function publisherSnapIcon(snap: { package_name: string; title: string | null; icon_url: string | null; store_status?: StoreAvailability['store_status']; store_first_404_at?: string | null }): string {
+	const label = escapeHtml((snap.title || snap.package_name) + (snap.store_status === 'missing' ? ' — Missing from Store' : snap.store_status !== 'available' ? ' — Availability unconfirmed' : ''));
 	if (snap.icon_url) {
-		return `<img src="${escapeHtml(snap.icon_url)}" alt="${label}" title="${label}" width="24" height="24" style="border-radius:4px" loading="lazy">`;
+		return `<img class="${availabilityClass(snap).trim()}" style="${availabilityClass(snap) ? 'filter:grayscale(1);' : ''}border-radius:4px" src="${escapeHtml(snap.icon_url)}" alt="${label}" title="${label}" width="24" height="24" loading="lazy">`;
 	}
 	return `<svg title="${label}" width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>${label}</title><rect width="24" height="24" rx="3" fill="#e5e5e5"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="#999" font-size="9">&#128230;</text></svg>`;
 }
 
 function generatePublishersContent(
-	publishers: { origin: string; publisher: string; developer_validation: string | null; count: number }[],
-	iconsByOrigin: Map<string, { package_name: string; title: string | null; icon_url: string | null }[]>
+	publishers: { origin: string; publisher: string; developer_validation: string | null; count: number; available: number }[],
+	iconsByOrigin: Map<string, { package_name: string; title: string | null; icon_url: string | null; store_status?: StoreAvailability['store_status']; store_first_404_at?: string | null }[]>
 ): string {
 	return `
     <section class="p-strip">
@@ -1040,7 +1086,7 @@ function generatePublishersContent(
         <div class="col-3 col-medium-2 col-small-2">
           <a href="/publisher/${escapeHtml(p.origin)}" class="p-card" style="display:block;text-decoration:none;color:inherit;">
             <h3 class="p-heading--5 u-no-margin--bottom">${escapeHtml(p.publisher)}${publisherBadge(p.developer_validation)}</h3>
-            <p class="u-no-margin--bottom"><small style="color:#666">${p.count} snap${p.count === 1 ? '' : 's'}</small></p>
+            <p class="u-no-margin--bottom"><small style="color:#666">${p.available} available · ${p.count} tracked</small></p>
             ${icons.length > 0 ? `<div style="display:flex;gap:4px;margin-top:0.5rem">${icons.map(s => publisherSnapIcon(s)).join('')}</div>` : ''}
           </a>
         </div>`}).join('')}
@@ -1049,8 +1095,8 @@ function generatePublishersContent(
 }
 
 function generateCategoriesContent(
-	categories: { section: string; count: number }[],
-	iconsBySection: Map<string, { package_name: string; title: string | null; icon_url: string | null }[]>
+	categories: { section: string; count: number; available: number }[],
+	iconsBySection: Map<string, { package_name: string; title: string | null; icon_url: string | null; store_status?: StoreAvailability['store_status']; store_first_404_at?: string | null }[]>
 ): string {
 	if (categories.length === 0) {
 		return `
@@ -1076,7 +1122,7 @@ function generateCategoriesContent(
         <div class="col-3 col-medium-2 col-small-2">
           <a href="/categories/${escapeHtml(c.section)}" class="p-card" style="display:block;text-decoration:none;color:inherit;">
             <h3 class="p-heading--5 u-no-margin--bottom">${escapeHtml(sectionDisplayName(c.section))}</h3>
-            <p class="u-no-margin--bottom"><small style="color:#666">${c.count} snap${c.count === 1 ? '' : 's'}</small></p>
+            <p class="u-no-margin--bottom"><small style="color:#666">${c.available} available · ${c.count} tracked</small></p>
             ${icons.length > 0 ? `<div style="display:flex;gap:4px;margin-top:0.5rem">${icons.map(s => publisherSnapIcon(s)).join('')}</div>` : ''}
           </a>
         </div>`}).join('')}
@@ -1098,14 +1144,15 @@ function generateSnapDetailContent(
     <section class="p-strip--light is-shallow">
       <div class="row">
         <div class="col-12">
-          <div class="snap-header">
+          <div class="snap-header${availabilityClass(snap)}">
             ${snapIcon(snap.icon_url, 'hero')}
             <div>
               <h1 class="p-heading--2 u-no-margin--bottom">${escapeHtml(snap.title || snap.package_name)}</h1>
               <p style="color:#666">By <a href="/publisher/${escapeHtml(snap.origin || '')}">${escapeHtml(snap.publisher || 'Unknown')}</a>${publisherBadge(snap.developer_validation)}</p>
-              <a href="https://snapcraft.io/${escapeHtml(snap.package_name)}" class="p-button--positive" target="_blank" rel="noopener">View on Snapcraft.io</a>
+              ${snap.store_status === 'missing' || snap.store_first_404_at ? '<p>Currently unavailable from the Store</p>' : `<a href="https://snapcraft.io/${escapeHtml(snap.package_name)}" class="p-button${snap.store_status === 'available' ? '--positive' : ''}" target="_blank" rel="noopener">View on Snapcraft.io</a>`}
             </div>
           </div>
+          ${availabilityNotice(snap)}
         </div>
       </div>
     </section>
@@ -1202,23 +1249,29 @@ export default {
 			}
 		}
 
+        if (path === '/api/check-availability' && request.method === 'POST') {
+            if (!env.SYNC_SECRET || request.headers.get('Authorization') !== `Bearer ${env.SYNC_SECRET}`) {
+                return Response.json({ error: 'Unauthorized' }, { status: 401 });
+            }
+            try { return Response.json({ success: true, ...await checkAvailability(env.DB) }); }
+            catch (error) { return Response.json({ success: false, error: String(error) }, { status: 500 }); }
+        }
+        const readDB = await catalogueReader(env.DB);
 		if (path === '/api/stats') {
-			const statsResult = await env.DB
-				.prepare('SELECT COUNT(*) as total FROM snaps')
-				.first<{ total: number }>();
-			const newResult = await env.DB
-				.prepare("SELECT COUNT(*) as count FROM snaps WHERE date_published >= datetime('now', '-24 hours')")
-				.first<{ count: number }>();
-			const updatedResult = await env.DB
+			const counts = await availabilityCounts(readDB);
+			const newResult = await readDB
+				.prepare("SELECT COUNT(*) as count FROM snap_catalogue WHERE date_published >= datetime('now', '-24 hours')")
+				.first<{ count: number; available: number }>();
+			const updatedResult = await readDB
 				.prepare("SELECT COUNT(*) as count FROM snap_history WHERE change_type = 'updated' AND new_last_updated >= datetime('now', '-24 hours')")
-				.first<{ count: number }>();
-			const lastSync = await env.DB
+				.first<{ count: number; available: number }>();
+			const lastSync = await readDB
 				.prepare('SELECT completed_at FROM sync_runs WHERE status = ? ORDER BY id DESC LIMIT 1')
 				.bind('completed')
 				.first<{ completed_at: string }>();
 
 			return Response.json({
-				totalSnaps: statsResult?.total || 0,
+				...counts,
 				newToday: newResult?.count || 0,
 				updatedToday: updatedResult?.count || 0,
 				lastSync: lastSync?.completed_at || null,
@@ -1227,11 +1280,11 @@ export default {
 
 		if (path === '/api/recent' || path === '/api/changes') {
 			const limit = Math.min(Math.max(1, parseInt(url.searchParams.get('limit') || '50') || 50), 200);
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published
+					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published
            FROM snap_history h
-           JOIN snaps s ON h.snap_id = s.snap_id
+           JOIN snap_catalogue s ON h.snap_id = s.snap_id
            WHERE s.date_published >= datetime('now', '-30 days')
               OR h.new_last_updated >= datetime('now', '-30 days')
            ORDER BY COALESCE(s.date_published, h.new_last_updated, h.recorded_at) DESC
@@ -1249,15 +1302,15 @@ export default {
 
 			let result;
 			if (query) {
-				result = await env.DB
+				result = await readDB
 					.prepare(
-						`SELECT * FROM snaps WHERE package_name LIKE ? OR title LIKE ? OR publisher LIKE ? ORDER BY last_changed_at DESC LIMIT ?`
+						`SELECT * FROM snap_catalogue WHERE package_name LIKE ? OR title LIKE ? OR publisher LIKE ? ORDER BY last_changed_at DESC LIMIT ?`
 					)
 					.bind(`%${query}%`, `%${query}%`, `%${query}%`, limit)
 					.all<Snap>();
 			} else {
-				result = await env.DB
-					.prepare('SELECT * FROM snaps ORDER BY last_changed_at DESC LIMIT ?')
+				result = await readDB
+					.prepare('SELECT * FROM snap_catalogue ORDER BY last_changed_at DESC LIMIT ?')
 					.bind(limit)
 					.all<Snap>();
 			}
@@ -1269,9 +1322,9 @@ export default {
 
 		if (path === '/sitemap.xml') {
 			const [snaps, publishers, sections] = await Promise.all([
-				env.DB.prepare('SELECT package_name, last_changed_at FROM snaps ORDER BY package_name').all<{ package_name: string; last_changed_at: string | null }>(),
-				env.DB.prepare('SELECT DISTINCT developer_id FROM snaps WHERE developer_id IS NOT NULL ORDER BY developer_id').all<{ developer_id: string }>(),
-				env.DB.prepare('SELECT DISTINCT section FROM snap_sections ORDER BY section').all<{ section: string }>(),
+				readDB.prepare('SELECT package_name, last_changed_at FROM snap_catalogue ORDER BY package_name').all<{ package_name: string; last_changed_at: string | null }>(),
+				readDB.prepare('SELECT DISTINCT developer_id FROM snap_catalogue WHERE developer_id IS NOT NULL ORDER BY developer_id').all<{ developer_id: string }>(),
+				readDB.prepare('SELECT DISTINCT section FROM snap_sections ORDER BY section').all<{ section: string }>(),
 			]);
 
 			const staticPages = [
@@ -1319,11 +1372,11 @@ export default {
 
 		if (path === '/rss' || path === '/rss.xml' || path === '/feed.xml') {
 			const limit = Math.min(Math.max(1, parseInt(url.searchParams.get('limit') || '50') || 50), 200);
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published
+					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published
            FROM snap_history h
-           JOIN snaps s ON h.snap_id = s.snap_id
+           JOIN snap_catalogue s ON h.snap_id = s.snap_id
            ORDER BY h.recorded_at DESC
            LIMIT ?`
 				)
@@ -1341,11 +1394,11 @@ export default {
 
 		if (path === '/new/rss') {
 			const limit = Math.min(Math.max(1, parseInt(url.searchParams.get('limit') || '50') || 50), 200);
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published
+					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published
            FROM snap_history h
-           JOIN snaps s ON h.snap_id = s.snap_id
+           JOIN snap_catalogue s ON h.snap_id = s.snap_id
            WHERE h.change_type = 'new'
            ORDER BY h.recorded_at DESC
            LIMIT ?`
@@ -1364,11 +1417,11 @@ export default {
 
 		if (path === '/updated/rss') {
 			const limit = Math.min(Math.max(1, parseInt(url.searchParams.get('limit') || '50') || 50), 200);
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published
+					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published
            FROM snap_history h
-           JOIN snaps s ON h.snap_id = s.snap_id
+           JOIN snap_catalogue s ON h.snap_id = s.snap_id
            WHERE h.change_type = 'updated'
            ORDER BY h.recorded_at DESC
            LIMIT ?`
@@ -1395,37 +1448,35 @@ export default {
 			const perPage = 50;
 			const offset = (page - 1) * perPage;
 
-			const statsResult = await env.DB
-				.prepare('SELECT COUNT(*) as total FROM snaps')
-				.first<{ total: number }>();
-			const newResult = await env.DB
-				.prepare("SELECT COUNT(*) as count FROM snaps WHERE date_published >= datetime('now', '-24 hours')")
-				.first<{ count: number }>();
-			const updatedResult = await env.DB
+			const counts = await availabilityCounts(readDB);
+			const newResult = await readDB
+				.prepare("SELECT COUNT(*) as count FROM snap_catalogue WHERE date_published >= datetime('now', '-24 hours')")
+				.first<{ count: number; available: number }>();
+			const updatedResult = await readDB
 				.prepare("SELECT COUNT(*) as count FROM snap_history WHERE change_type = 'updated' AND new_last_updated >= datetime('now', '-24 hours')")
-				.first<{ count: number }>();
-			const lastSync = await env.DB
+				.first<{ count: number; available: number }>();
+			const lastSync = await readDB
 				.prepare('SELECT completed_at FROM sync_runs WHERE status = ? ORDER BY id DESC LIMIT 1')
 				.bind('completed')
 				.first<{ completed_at: string }>();
-			const countResult = await env.DB
+			const countResult = await readDB
 				.prepare(
 					`SELECT COUNT(*) as count FROM (
-						SELECT s.snap_id FROM snaps s
+						SELECT s.snap_id FROM snap_catalogue s
 						LEFT JOIN snap_history h ON s.snap_id = h.snap_id
 						WHERE s.date_published >= datetime('now', '-30 days')
 						   OR h.new_last_updated >= datetime('now', '-30 days')
 						GROUP BY s.snap_id
 					)`
 				)
-				.first<{ count: number }>();
+				.first<{ count: number; available: number }>();
 			const totalPages = Math.ceil((countResult?.count || 0) / perPage);
-			const recentChanges = await env.DB
+			const recentChanges = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.summary, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published,
+					`SELECT h.*, s.package_name, s.title, s.summary, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published,
 					 ROW_NUMBER() OVER (PARTITION BY s.snap_id ORDER BY COALESCE(h.new_last_updated, h.recorded_at) DESC) as rn
            FROM snap_history h
-           JOIN snaps s ON h.snap_id = s.snap_id
+           JOIN snap_catalogue s ON h.snap_id = s.snap_id
            WHERE s.date_published >= datetime('now', '-30 days')
               OR h.new_last_updated >= datetime('now', '-30 days')`
 				)
@@ -1449,7 +1500,7 @@ export default {
 			const chart = renderActivity(activity.days, 'all', url);
 			const content = generateIndexContent(
 				{
-					totalSnaps: statsResult?.total || 0,
+					...counts,
 					newToday: newResult?.count || 0,
 					updatedToday: updatedResult?.count || 0,
 					lastSync: lastSync?.completed_at || null,
@@ -1472,15 +1523,15 @@ export default {
 			const limit = 50;
 			const offset = (page - 1) * limit;
 
-			const countResult = await env.DB
-				.prepare("SELECT COUNT(*) as c FROM snaps WHERE date_published >= datetime('now', '-30 days')")
+			const countResult = await readDB
+				.prepare("SELECT COUNT(*) as c FROM snap_catalogue WHERE date_published >= datetime('now', '-30 days')")
 				.first<{ c: number }>();
 			const totalPages = Math.ceil((countResult?.c || 0) / limit);
 
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.summary, s.date_published, s.version
-           FROM snaps s
+					`SELECT s.snap_id, s.store_status, s.store_first_404_at, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.summary, s.date_published, s.version
+           FROM snap_catalogue s
            WHERE s.date_published >= datetime('now', '-30 days')
            ORDER BY s.date_published DESC
            LIMIT ? OFFSET ?`
@@ -1501,13 +1552,13 @@ export default {
 			const limit = 50;
 			const offset = (page - 1) * limit;
 
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
 					`SELECT h.snap_id, h.change_type, h.old_version, h.new_version, h.old_revision, h.new_revision, h.new_last_updated, h.recorded_at,
-					        s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.summary, s.date_published,
+					        s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.summary, s.date_published,
 					        ROW_NUMBER() OVER (PARTITION BY s.snap_id, date(h.new_last_updated) ORDER BY h.new_last_updated DESC) as rn
 					 FROM snap_history h
-					 JOIN snaps s ON h.snap_id = s.snap_id
+					 JOIN snap_catalogue s ON h.snap_id = s.snap_id
 					 WHERE h.change_type = 'updated'
 					   AND h.new_last_updated >= datetime('now', '-30 days')`
 				)
@@ -1529,9 +1580,9 @@ export default {
 			const query = url.searchParams.get('q') || '';
 			let results: Snap[] = [];
 			if (query) {
-				const result = await env.DB
+				const result = await readDB
 					.prepare(
-						`SELECT * FROM snaps WHERE package_name LIKE ? OR title LIKE ? OR summary LIKE ? OR publisher LIKE ? ORDER BY last_changed_at DESC LIMIT 50`
+						`SELECT * FROM snap_catalogue WHERE package_name LIKE ? OR title LIKE ? OR summary LIKE ? OR publisher LIKE ? ORDER BY last_changed_at DESC LIMIT 50`
 					)
 					.bind(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`)
 					.all<Snap>();
@@ -1545,31 +1596,31 @@ export default {
 		}
 
 		if (path === '/publishers') {
-			const result = await env.DB
-				.prepare('SELECT origin, publisher, MAX(developer_validation) as developer_validation, COUNT(*) as count FROM snaps WHERE origin IS NOT NULL GROUP BY origin, publisher ORDER BY count DESC LIMIT 100')
-				.all<{ origin: string; publisher: string; developer_validation: string | null; count: number }>();
+			const result = await readDB
+				.prepare("SELECT origin, publisher, MAX(developer_validation) as developer_validation, COUNT(*) as count, SUM(store_status = 'available') as available FROM snap_catalogue WHERE origin IS NOT NULL GROUP BY origin, publisher ORDER BY count DESC LIMIT 100")
+				.all<{ origin: string; publisher: string; developer_validation: string | null; count: number; available: number }>();
 
 			const publishers = result.results || [];
 			const origins = publishers.map(p => p.origin);
 
 			// Fetch up to 5 recent snap icons per publisher in one query
 			const iconResult = origins.length > 0
-				? await env.DB
+				? await readDB
 					.prepare(
-						`SELECT origin, package_name, title, icon_url FROM (
-							SELECT origin, package_name, title, icon_url,
+						`SELECT origin, package_name, title, icon_url, store_status, store_first_404_at FROM (
+							SELECT origin, package_name, title, icon_url, store_status, store_first_404_at,
 								ROW_NUMBER() OVER (PARTITION BY origin ORDER BY COALESCE(last_updated, date_published) DESC) as rn
-							FROM snaps WHERE origin IN (${origins.map(() => '?').join(',')})
+							FROM snap_catalogue WHERE origin IN (${origins.map(() => '?').join(',')})
 						) WHERE rn <= 5`
 					)
 					.bind(...origins)
 					.all<{ origin: string; package_name: string; title: string | null; icon_url: string | null }>()
 				: { results: [] as { origin: string; package_name: string; title: string | null; icon_url: string | null }[] };
 
-			const iconsByOrigin = new Map<string, { package_name: string; title: string | null; icon_url: string | null }[]>();
+			const iconsByOrigin = new Map<string, { package_name: string; title: string | null; icon_url: string | null; store_status?: StoreAvailability['store_status']; store_first_404_at?: string | null }[]>();
 			for (const row of iconResult.results || []) {
 				const list = iconsByOrigin.get(row.origin) || [];
-				list.push({ package_name: row.package_name, title: row.title, icon_url: row.icon_url });
+				list.push(row);
 				iconsByOrigin.set(row.origin, list);
 			}
 
@@ -1598,10 +1649,10 @@ export default {
           </ul>
 
           <h2>How it works</h2>
-          <p>The site syncs the full catalogue from the public Snap Store API every 15 minutes and currently tracks over 10,000 snaps. Category mappings are synced daily. There's no account or login required &mdash; it's a read-only view of what's happening in the store.</p>
+          <p>The site syncs the full catalogue from the public Snap Store API every 15 minutes and retains historical snap records, including apps no longer available. The headline counts confirmed available tracked snaps across all release risks; missing and unconfirmed records are shown separately. Discovery uses the latest track on amd64, while availability checks cover released tracks and architectures of known snaps. This is not a complete census of the Store. Category mappings are synced daily. There's no account or login required &mdash; it's a read-only view of what's happening in the store.</p>
 
           <h2>Activity charts</h2>
-          <p>Charts use UTC calendar days, including the partial current day. New and updated counts show distinct snaps detected per day in completed syncs, rather than their publication dates. The initial catalogue import is excluded from new counts. Days without a completed sync have unknown activity. Total tracked counts all snaps first seen, including those no longer in the store. Charts cover the available tracking history and refresh on subsequent page loads after syncs, subject to the five-minute page cache.</p>
+          <p>Charts use UTC calendar days, including the partial current day. New and updated counts show distinct snaps detected per day in completed syncs, rather than their publication dates. The initial catalogue import is excluded from new counts. Days without a completed sync have unknown activity. Ever tracked counts all snaps first seen, including those no longer in the store; it is a historical total, not current availability. Missing status requires two structured Store API 404s at least 15 minutes apart. Missing snaps are rechecked weekly and restored when they return. A detail page may show a current 404 while background confirmation is pending. The cause of disappearance is not inferred. Charts cover the available tracking history and refresh on subsequent page loads after syncs, subject to the five-minute page cache.</p>
 
           <h2>Feedback</h2>
           <p>Suggestions, bug reports, and feature requests are all welcome. If there are views or filters that would be useful, information that's missing, or things that look broken &mdash; I'd love to hear about it. You can find me at <a href="https://popey.me">popey.me</a>.</p>
@@ -1615,23 +1666,23 @@ export default {
 		}
 
 		if (path === '/categories') {
-			const result = await env.DB
-				.prepare('SELECT section, COUNT(*) as count FROM snap_sections GROUP BY section ORDER BY count DESC')
-				.all<{ section: string; count: number }>();
+			const result = await readDB
+				.prepare("SELECT ss.section, COUNT(*) as count, SUM(s.store_status = 'available') as available FROM snap_sections ss JOIN snap_catalogue s ON s.snap_id = ss.snap_id GROUP BY ss.section ORDER BY count DESC")
+				.all<{ section: string; count: number; available: number }>();
 
 			const categories = result.results || [];
 			const sectionSlugs = categories.map(c => c.section);
 
 			// Fetch up to 5 recent snap icons per category in one query
 			const iconResult = sectionSlugs.length > 0
-				? await env.DB
+				? await readDB
 					.prepare(
-						`SELECT ss.section, s.package_name, s.title, s.icon_url FROM (
+						`SELECT ss.section, s.package_name, s.title, s.icon_url, s.store_status, s.store_first_404_at FROM (
 							SELECT section, snap_id,
 								ROW_NUMBER() OVER (PARTITION BY section ORDER BY synced_at DESC) as rn
 							FROM snap_sections WHERE section IN (${sectionSlugs.map(() => '?').join(',')})
 						) ss
-						JOIN snaps s ON ss.snap_id = s.snap_id
+						JOIN snap_catalogue s ON ss.snap_id = s.snap_id
 						WHERE ss.rn <= 5
 						ORDER BY COALESCE(s.last_updated, s.date_published) DESC`
 					)
@@ -1639,10 +1690,10 @@ export default {
 					.all<{ section: string; package_name: string; title: string | null; icon_url: string | null }>()
 				: { results: [] as { section: string; package_name: string; title: string | null; icon_url: string | null }[] };
 
-			const iconsBySection = new Map<string, { package_name: string; title: string | null; icon_url: string | null }[]>();
+			const iconsBySection = new Map<string, { package_name: string; title: string | null; icon_url: string | null; store_status?: StoreAvailability['store_status']; store_first_404_at?: string | null }[]>();
 			for (const row of iconResult.results || []) {
 				const list = iconsBySection.get(row.section) || [];
-				list.push({ package_name: row.package_name, title: row.title, icon_url: row.icon_url });
+				list.push(row);
 				iconsBySection.set(row.section, list);
 			}
 
@@ -1656,7 +1707,7 @@ export default {
 			const section = path.slice(12, -4);
 			const displayName = sectionDisplayName(section);
 
-			const countResult = await env.DB
+			const countResult = await readDB
 				.prepare('SELECT COUNT(*) as c FROM snap_sections WHERE section = ?')
 				.bind(section)
 				.first<{ c: number }>();
@@ -1665,11 +1716,11 @@ export default {
 			}
 
 			const limit = Math.min(Math.max(1, parseInt(url.searchParams.get('limit') || '50') || 50), 200);
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published
+					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published
 		       FROM snap_history h
-		       JOIN snaps s ON h.snap_id = s.snap_id
+		       JOIN snap_catalogue s ON h.snap_id = s.snap_id
 		       JOIN snap_sections ss ON ss.snap_id = s.snap_id AND ss.section = ?
 		       ORDER BY h.recorded_at DESC
 		       LIMIT ?`
@@ -1698,8 +1749,8 @@ export default {
 			const filterClause = filterQuery ? ' AND (s.package_name LIKE ? OR s.title LIKE ? OR s.summary LIKE ? OR s.publisher LIKE ?)' : '';
 			const filterBinds = filterQuery ? [`%${filterQuery}%`, `%${filterQuery}%`, `%${filterQuery}%`, `%${filterQuery}%`] : [];
 
-			const countResult = await env.DB
-				.prepare(`SELECT COUNT(*) as c FROM snap_sections ss JOIN snaps s ON ss.snap_id = s.snap_id WHERE ss.section = ?${filterClause}`)
+			const countResult = await readDB
+				.prepare(`SELECT COUNT(*) as c FROM snap_sections ss JOIN snap_catalogue s ON ss.snap_id = s.snap_id WHERE ss.section = ?${filterClause}`)
 				.bind(section, ...filterBinds)
 				.first<{ c: number }>();
 
@@ -1709,10 +1760,10 @@ export default {
 
 			const totalPages = Math.ceil((countResult?.c || 0) / limit);
 
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.summary, s.date_published, s.version
-		       FROM snaps s
+					`SELECT s.snap_id, s.store_status, s.store_first_404_at, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.summary, s.date_published, s.version
+		       FROM snap_catalogue s
 		       JOIN snap_sections ss ON ss.snap_id = s.snap_id AND ss.section = ?
 		       ${filterClause}
 		       ORDER BY COALESCE(s.last_updated, s.date_published) DESC
@@ -1732,19 +1783,19 @@ export default {
 
 		if (path.startsWith('/publisher/') && path.endsWith('/rss')) {
 			const origin = path.slice(11, -4);
-			const publisherInfo = await env.DB
-				.prepare('SELECT DISTINCT publisher FROM snaps WHERE origin = ? LIMIT 1')
+			const publisherInfo = await readDB
+				.prepare('SELECT DISTINCT publisher FROM snap_catalogue WHERE origin = ? LIMIT 1')
 				.bind(origin)
 				.first<{ publisher: string }>();
 			if (!publisherInfo) {
 				return new Response('Publisher not found', { status: 404 });
 			}
 			const limit = Math.min(Math.max(1, parseInt(url.searchParams.get('limit') || '50') || 50), 200);
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published
+					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published
            FROM snap_history h
-           JOIN snaps s ON h.snap_id = s.snap_id
+           JOIN snap_catalogue s ON h.snap_id = s.snap_id
            WHERE s.origin = ?
            ORDER BY h.recorded_at DESC
            LIMIT ?`
@@ -1763,14 +1814,14 @@ export default {
 
 		if (path.startsWith('/publisher/')) {
 			const origin = path.slice(11);
-			const publisherInfo = await env.DB
-				.prepare('SELECT DISTINCT publisher, developer_validation FROM snaps WHERE origin = ? LIMIT 1')
+			const publisherInfo = await readDB
+				.prepare('SELECT DISTINCT publisher, developer_validation FROM snap_catalogue WHERE origin = ? LIMIT 1')
 				.bind(origin)
 				.first<{ publisher: string; developer_validation: string | null }>();
 			const publisher = publisherInfo?.publisher || origin;
 			const validation = publisherInfo?.developer_validation || null;
-			const snapsResult = await env.DB
-				.prepare('SELECT * FROM snaps WHERE origin = ? ORDER BY COALESCE(last_updated, date_published) DESC')
+			const snapsResult = await readDB
+				.prepare('SELECT * FROM snap_catalogue WHERE origin = ? ORDER BY COALESCE(last_updated, date_published) DESC')
 				.bind(origin)
 				.all<Snap>();
 
@@ -1783,19 +1834,19 @@ export default {
 
 		if (path.startsWith('/snap/') && path.endsWith('/rss')) {
 			const packageName = path.slice(6, -4);
-			const snapResult = await env.DB
-				.prepare('SELECT snap_id, package_name, title FROM snaps WHERE package_name = ?')
+			const snapResult = await readDB
+				.prepare('SELECT snap_id, package_name, title FROM snap_catalogue WHERE package_name = ?')
 				.bind(packageName)
 				.first<{ snap_id: string; package_name: string; title: string | null }>();
 			if (!snapResult) {
 				return new Response('Snap not found', { status: 404 });
 			}
 			const limit = Math.min(Math.max(1, parseInt(url.searchParams.get('limit') || '50') || 50), 200);
-			const result = await env.DB
+			const result = await readDB
 				.prepare(
-					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.date_published
+					`SELECT h.*, s.package_name, s.title, s.publisher, s.origin, s.developer_validation, s.icon_url, s.store_status, s.store_first_404_at, s.date_published
            FROM snap_history h
-           JOIN snaps s ON h.snap_id = s.snap_id
+           JOIN snap_catalogue s ON h.snap_id = s.snap_id
            WHERE h.snap_id = ?
            ORDER BY h.recorded_at DESC
            LIMIT ?`
@@ -1815,8 +1866,8 @@ export default {
 
 		if (path.startsWith('/snap/')) {
 			const packageName = path.slice(6);
-			const snapResult = await env.DB
-				.prepare('SELECT * FROM snaps WHERE package_name = ?')
+			const snapResult = await readDB
+				.prepare('SELECT * FROM snap_catalogue WHERE package_name = ?')
 				.bind(packageName)
 				.first<Snap>();
 
@@ -1824,12 +1875,25 @@ export default {
 				return new Response('Snap not found', { status: 404 });
 			}
 
-			const historyResult = await env.DB
+			const historyResult = await readDB
 				.prepare('SELECT * FROM snap_history WHERE snap_id = ? ORDER BY recorded_at DESC LIMIT 20')
 				.bind(snapResult.snap_id)
 				.all();
 
 			const snap = snapResult;
+            const liveAvailability = await probeInfo(snap.snap_id, snap.package_name);
+            if (liveAvailability.kind === 'not-found') {
+                snap.store_first_404_at ||= new Date().toISOString();
+                if (snap.store_status !== 'missing') snap.store_status = 'unknown';
+            } else if (liveAvailability.kind === 'available') {
+                snap.store_status = 'available';
+                snap.store_first_404_at = null;
+                snap.store_missing_since = null;
+            } else if (liveAvailability.kind === 'empty') {
+                snap.store_status = 'unknown';
+                snap.store_first_404_at = null;
+                snap.store_missing_since = null;
+            }
 			// Deduplicate history: remove exact duplicates and collapse flip-flops
 			const rawHistory = (historyResult.results || []) as Array<{ change_type: string; old_version: unknown; new_version: unknown; old_revision: unknown; new_revision: unknown; recorded_at: string }>;
 			// Step 1: remove exact duplicates (same version+revision+timestamp)
@@ -1858,8 +1922,9 @@ export default {
 			}
 
 			const snapDetails = await fetch(`https://api.snapcraft.io/api/v1/snaps/details/${snap.package_name}`, {
-				headers: { 'Snap-Device-Series': '16', 'X-Ubuntu-Series': '16' }
-			}).then(r => r.json()).catch(() => null) as Record<string, unknown> | null;
+				headers: { 'Snap-Device-Series': '16', 'X-Ubuntu-Series': '16' },
+                redirect: 'error', signal: AbortSignal.timeout(5000)
+            }).then(async r => { if (r.ok) return r.json(); await r.body?.cancel(); return null; }).catch(() => null) as Record<string, unknown> | null;
 
 			const detailLinks = snapDetails?.links as Record<string, string[]> | undefined;
 			const contactLink = detailLinks?.contact?.[0];
@@ -1879,10 +1944,10 @@ export default {
 				} catch {}
 			}
 			// Filter out banner images (typically named "banner" or "banner-icon")
-			screenshots = screenshots.filter((u: string) => !/(^|\/)banner[^/]*\.(png|jpg|jpeg|gif|webp)$/i.test(u) && /^https?:\/\//i.test(u));
+			screenshots = (Array.isArray(screenshots) ? screenshots : []).filter((u: unknown): u is string => typeof u === 'string' && !/(^|\/)banner[^/]*\.(png|jpg|jpeg|gif|webp)$/i.test(u) && /^https?:\/\//i.test(u));
 
 			// Fetch categories for this snap
-			const sectionsResult = await env.DB
+			const sectionsResult = await readDB
 				.prepare('SELECT section FROM snap_sections WHERE snap_id = ? ORDER BY section')
 				.bind(snap.snap_id)
 				.all<{ section: string }>();
@@ -1908,7 +1973,9 @@ export default {
 	},
 
 	async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-		if (event.cron === '0 3 * * *') {
+		if (event.cron === AVAILABILITY_CRON) {
+            console.log('Availability checks:', await checkAvailability(env.DB));
+        } else if (event.cron === '0 3 * * *') {
 			// Daily section sync at 3am UTC
 			console.log('Running scheduled section sync...');
 			try {

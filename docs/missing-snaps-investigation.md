@@ -67,7 +67,7 @@ to rewrite historical removal dates.
 | RSS / `snap_history` | Every non-new event renders as an update | Keep availability transitions separate so removal/restoration cannot become fake releases |
 | Import scripts | Import old metadata/history only | New rows remain unknown until observed; imports do not reset confirmed availability |
 
-## Proposed storage and checks
+## Storage and checks
 
 Use `snap_availability`, keyed by existing `snap_id`, instead of deleting snaps
 or changing their version history. Store status (`unknown`, `available`,
@@ -115,7 +115,10 @@ Keep local detail pages and historic releases accessible. Missing cards/rows use
 a grey background/icon treatment and a textual badge with readable contrast and
 working links. Detail pages show last seen and first detected missing, explain
 that the cause is unknown, and replace the prominent Store/install action with
-an unavailable message. Unknown is labelled “Availability unconfirmed”, never
+an unavailable message. A current detail-page v2 404 also shows a grey notice
+with explicit pending-confirmation wording, without writing state or changing
+counts. Before migration, previews use a read-only fallback that labels records
+unknown; they never mutate a shared database on GET. Unknown is labelled “Availability unconfirmed”, never
 presented as missing. Category mappings remain subject to the existing daily
 sync; the change does not invent historical category membership.
 
@@ -138,7 +141,8 @@ and a second stable count are outside this change.
 
 ## Delivery and rollout
 
-1. Confirm the proposed behaviour in the linked spec.
+1. Capture the stakeholder’s all-risk count choice and request for working
+   missing-state UI in the linked spec.
 2. Add migration and fresh-schema definitions; test upgrading an old fixture
    with real history and importing legacy rows. No destructive backfill.
 3. Implement the state machine, due checks, validated sync completion, and
