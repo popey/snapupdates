@@ -1,4 +1,4 @@
-// @specstamp {"spec":"6809cf8069ab","code":"f1313952e0bd","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
+// @specstamp {"spec":"6809cf8069ab","code":"792a95b4e524","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
 import { AVAILABILITY_CRON, availabilityCounts, catalogueReader, checkAvailability, observeAvailable, probeInfo, queueAbsentStatements, type StoreAvailability } from './availability';
 import { loadActivity, renderActivity, preserveActivityRange } from './activity';
 export interface Env {
@@ -437,7 +437,7 @@ async function syncSnaps(env: Env): Promise<{ new: number; updated: number; tota
 		let retries = 0;
 
 		while (retries < RETRY_DELAYS.length) {
-			response = await fetch(nextUrl, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
+			response = await fetch(nextUrl, { headers, redirect: 'manual', signal: AbortSignal.timeout(15000) });
 
 			if (response.status === 429) {
                 await response.body?.cancel();
@@ -1923,7 +1923,7 @@ export default {
 
 			const snapDetails = await fetch(`https://api.snapcraft.io/api/v1/snaps/details/${snap.package_name}`, {
 				headers: { 'Snap-Device-Series': '16', 'X-Ubuntu-Series': '16' },
-                redirect: 'error', signal: AbortSignal.timeout(5000)
+                redirect: 'manual', signal: AbortSignal.timeout(5000)
             }).then(async r => { if (r.ok) return r.json(); await r.body?.cancel(); return null; }).catch(() => null) as Record<string, unknown> | null;
 
 			const detailLinks = snapDetails?.links as Record<string, string[]> | undefined;
