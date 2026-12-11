@@ -102,7 +102,12 @@ reappearance restores a snap immediately without waiting for the probe queue.
 At full throughput 1,709 double-404 candidates need roughly 7.2 hours, plus
 confirmation delay and other work. This is an estimate, not a completion SLA.
 [Worker limits](https://developers.cloudflare.com/workers/platform/limits/)
-make thousands of inline probes in the existing sync inappropriate.
+make thousands of inline probes in the existing sync inappropriate. Keep SQL
+chunks below D1's [100 bound parameters per query](https://developers.cloudflare.com/d1/platform/limits/).
+Use a [transactional D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)
+for guarded state changes and their events, so a retry cannot leave the audit
+trail inconsistent. An additive read view can expose availability fields without
+changing the legacy import scripts or overloading version-history queries.
 
 ## UI and count contract
 
