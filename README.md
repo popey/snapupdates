@@ -144,9 +144,10 @@ JOIN snaps s USING (snap_id) WHERE s.package_name = 'oasis-rampart-lords';
 `missingSnaps`, `unknownSnaps`, and `lastAvailabilityCheck`. The three status counts
 sum to the lifetime count. Pages can lag changes by the existing five-minute
 cache. A preview against an unmigrated database reports all records unconfirmed
-without writing to it; a detail-page live check can still show a grey 404 notice
-and remove the Store action. That notice is read-only evidence, not background
-confirmation. An isolated migrated preview database is needed to demonstrate
+without writing to it; a detail-page live check can still show a grey header and a short unavailable message
+in place of the Store action. This is read-only evidence, not background
+confirmation. Listings use grey icons and struck-through names without status
+banners or per-record badges. An isolated migrated preview database is needed to demonstrate
 persisted counts and confirmed missing cards.
 
 The [investigation and rollout plan](docs/missing-snaps-investigation.md) records

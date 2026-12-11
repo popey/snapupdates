@@ -1,5 +1,4 @@
-// @specstamp {"spec":"6809cf8069ab","code":"d727297f8ccd","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
-
+// @specstamp {"spec":"5bc29f95e096","code":"d727297f8ccd","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
 export type StoreStatus = 'unknown' | 'available' | 'missing';
 export interface StoreAvailability {
  store_status: StoreStatus;

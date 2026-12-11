@@ -61,7 +61,7 @@ to rewrite historical removal dates.
 | `schema.sql` | No availability state or migration directory | Add separate availability and transition tables, indexes, and an additive migration |
 | `/api/stats`, `/` | Duplicate lifetime-count queries | One shared query for available, missing, unknown, and lifetime counts |
 | Detail route | Parses upstream JSON without checking HTTP status | Validate live metadata and tolerate failures; render persisted availability without writes on GET |
-| Cards, tables, search, publisher/category previews | Every stored snap looks current | Project status in explicit SQL selects; render a visible badge and muted styling consistently |
+| Cards, tables, search, publisher/category previews | Every stored snap looks current | Project status in explicit SQL selects; render grey icons/text and struck-through names consistently |
 | Publisher/category counts | Raw record/mapping counts | Show available and tracked counts explicitly; preserve historical links |
 | `src/activity.ts` | Cumulative first-seen totals, including removals | Keep the truthful history; relabel all total labels/tooltips as “Ever tracked” |
 | RSS / `snap_history` | Every non-new event renders as an update | Keep availability transitions separate so removal/restoration cannot become fake releases |
@@ -112,15 +112,15 @@ changing the legacy import scripts or overloading version-history queries.
 ## UI and count contract
 
 Keep local detail pages and historic releases accessible. Missing cards/rows use
-a grey background/icon treatment and a textual badge with readable contrast and
-working links. Detail pages show last seen and first detected missing, explain
-that the cause is unknown, and replace the prominent Store/install action with
-an unavailable message. A current detail-page v2 404 also shows a grey notice
-with explicit pending-confirmation wording, without writing state or changing
-counts. Before migration, previews use a read-only fallback that labels records
-unknown; they never mutate a shared database on GET. Unknown is labelled “Availability unconfirmed”, never
-presented as missing. Category mappings remain subject to the existing daily
-sync; the change does not invent historical category membership.
+grey icons/text and struck-through names, with screen-reader status text and
+working links. No availability banners or visible per-record badges are shown;
+live and unchecked entries keep the normal layout. On detail pages, replace the
+Store button with only “Currently unavailable from the Store” and put missing
+and last-seen dates in the existing metadata column. A current v2 404 produces
+that presentation immediately without writing state or changing counts; its
+short status tooltip explains pending confirmation. Before migration, previews
+use a read-only fallback with unknown counts. Category mappings remain subject
+to the existing daily sync; no historical category membership is invented.
 
 Show current availability separately from lifetime tracking and unknown checks.
 Never derive available as `tracked - missing`: unchecked records would silently

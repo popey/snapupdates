@@ -1,4 +1,4 @@
-// @specstamp {"spec":"6809cf8069ab","code":"3ed4c3a8ba45","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
+// @specstamp {"spec":"5bc29f95e096","code":"b361ea56e247","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
 import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src';
@@ -217,6 +217,8 @@ describe('availability on public pages and APIs', () => {
    const html = await response.text();
    expect(html, path).toContain('Missing from Store'); expect(html, path).toMatch(/class="[^"]*snap--missing/);
    expect(html, path).toContain('/snap/oasis-rampart-lords');
+   expect(html, path).not.toContain('Availability unconfirmed');
+   expect(html, path).not.toContain('snap-availability');
   }
   for (const path of ['/publishers', '/categories']) {
    const html = await (await request(path)).text();
@@ -234,16 +236,18 @@ describe('availability on public pages and APIs', () => {
  it('shows confirmed missing dates and suppresses the Store action, while a live snap stays available', async () => {
   await fixture();
   const html = await (await request('/snap/oasis-rampart-lords')).text();
-  expect(html).toContain('Missing from Store'); expect(html).toContain('First detected missing:');
+  expect(html).toContain('Currently unavailable from the Store'); expect(html).toContain('First detected missing');
   expect(html).not.toContain('View on Snapcraft.io'); expect(html).toContain('Update History');
   const live = await (await request('/snap/live-app')).text();
-  expect(live).toContain('Available in the Store'); expect(live).toContain('View on Snapcraft.io');
+  expect(live).toContain('View on Snapcraft.io');
+  expect(live).not.toContain('Available in the Store'); expect(live).not.toContain('availability-notice');
  });
  it('makes an immediate 404 visible on an unmigrated preview without mutating the database', async () => {
   await fixture();
   await execute('DROP VIEW snap_catalogue; DROP TABLE snap_availability_events; DROP TABLE snap_availability;');
   const html = await (await request('/snap/oasis-rampart-lords')).text();
-  expect(html).toContain('Not currently found in the Store'); expect(html).toContain('Confirmation is pending');
+  expect(html).toContain('Currently unavailable from the Store'); expect(html).toContain('confirmation pending');
+  expect(html).not.toContain('availability-notice');
   expect(html).not.toContain('View on Snapcraft.io');
   expect((await catalogueReader(env.DB)).ready).toBe(false);
   expect(await availabilityCounts(await catalogueReader(env.DB))).toMatchObject({ totalSnaps: 3, unknownSnaps: 3, availableSnaps: 0 });
@@ -252,7 +256,7 @@ describe('availability on public pages and APIs', () => {
   await fixture(); const before = await row();
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unavailable'));
   const response = await request('/snap/oasis-rampart-lords');
-  expect(response.status).toBe(200); expect(await response.text()).toContain('Missing from Store');
+  expect(response.status).toBe(200); expect(await response.text()).toContain('Currently unavailable from the Store');
   expect(await row()).toEqual(before);
  });
  it('requires authentication for the maintenance endpoint', async () => {

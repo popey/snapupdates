@@ -1,5 +1,4 @@
--- @specstamp {"spec":"6809cf8069ab","code":"de0fa747a3bb","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
-
+-- @specstamp {"spec":"5bc29f95e096","code":"de0fa747a3bb","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
 -- Additive: existing catalogue records and release history are retained.
 CREATE TABLE IF NOT EXISTS snap_availability (
     snap_id TEXT PRIMARY KEY REFERENCES snaps(snap_id),

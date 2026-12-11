@@ -46,22 +46,24 @@ See [investigation and rollout plan](../docs/missing-snaps-investigation.md).
 - Keep the existing all-risk discovery scope. The stakeholder chose the headline
   “Available tracked snaps (all risks)”; document that this is the known tracked
   catalogue, not a global Store census or a stable-only count.
-- Render missing status on every snap representation: homepage table, new and
-  updated cards, search, publisher/category grids and preview icons, detail
-  pages, and snap/recent-change API responses. Use explicit text plus grey
-  styling with readable contrast and keyboard-accessible links. Unknown entries
-  are labelled unconfirmed, not missing. Detail pages show observation dates and
-  replace the prominent Store/install action when missing.
+- Render unavailable entries with grey icons/text and struck-through names in
+  listings: homepage, new/updated cards, search, publisher/category grids and
+  preview icons. Preserve readable contrast, keyboard-accessible links and
+  screen-reader status text. Do not add visible availability badges or banners.
+  Live and unchecked entries retain the normal layout. Unknown counts remain
+  explicit in the statistics/API, without per-record “unconfirmed” badges.
+- Detail pages show no availability banner, including for live snaps. For missing
+  records or a current structured 404, grey the header/icon and replace the Store
+  button with just “Currently unavailable from the Store”. Keep detection and
+  last-seen dates in the existing metadata column. Pending confirmation may be
+  explained in the short status text's tooltip; never infer a removal reason.
 - Publisher/category totals distinguish available from tracked records. Preserve
   pagination totals for the records actually displayed and historical links.
   GET requests do not mutate availability; failed live metadata fetches cannot
-  break a local detail page. A fresh structured 404 on the detail page must show
-  a grey “Not currently found in the Store” notice and suppress the Store action
-  immediately, with explicit pending-confirmation wording. This live observation
-  is not persisted by GET and does not change counts. A valid live 200 with
-  releases can show current availability even before background restoration.
-  Unmigrated previews must render unknown status via read-only queries, never
-  migrate implicitly or assume legacy records are available.
+  break a local detail page. A fresh structured detail-page 404 changes that
+  response's presentation immediately, without changing persisted counts. A
+  valid live 200 with releases restores its normal presentation. Unmigrated
+  previews use read-only queries and unknown counts, never implicit migrations.
 - Keep availability events separate from release history and RSS. Keep the
   cumulative chart but label every total/tooltip “Ever tracked”; preserve
   historical new/updated series. Update About, README, and the daily activity

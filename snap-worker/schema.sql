@@ -1,5 +1,4 @@
--- @specstamp {"spec":"6809cf8069ab","code":"9f992459e439","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
-
+-- @specstamp {"spec":"5bc29f95e096","code":"9f992459e439","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
 -- Snap Store Catalogue D1 Schema
 -- Based on existing SQLite schema from snap_catalogue.py
 

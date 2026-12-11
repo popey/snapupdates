@@ -1,4 +1,4 @@
-// @specstamp {"spec":"6809cf8069ab","code":"792a95b4e524","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
+// @specstamp {"spec":"5bc29f95e096","code":"81f3efcf5cc4","spec_path":"specs/snap-availability.spec.md","date":"2026-12-11"}
 import { AVAILABILITY_CRON, availabilityCounts, catalogueReader, checkAvailability, observeAvailable, probeInfo, queueAbsentStatements, type StoreAvailability } from './availability';
 import { loadActivity, renderActivity, preserveActivityRange } from './activity';
 export interface Env {
@@ -97,25 +97,10 @@ type AvailabilityDisplay = Partial<StoreAvailability>;
 function availabilityClass(snap: AvailabilityDisplay): string {
     return snap.store_status === 'missing' || snap.store_first_404_at ? ' snap--missing' : '';
 }
-function availabilityBadge(snap: AvailabilityDisplay): string {
-    if (snap.store_status === 'available') return '';
-    const text = snap.store_status === 'missing' ? 'Missing from Store' :
-        snap.store_first_404_at ? 'Store returned 404 — confirmation pending' : 'Availability unconfirmed';
-    return `<span class="snap-availability">${text}</span>`;
-}
-function availabilityNotice(snap: Snap): string {
-    const missing = snap.store_status === 'missing';
-    const notFound = Boolean(snap.store_first_404_at);
-    const heading = missing ? 'Missing from Store' : notFound ? 'Not currently found in the Store' :
-        snap.store_status === 'available' ? 'Available in the Store' : 'Availability unconfirmed';
-    const description = missing ? 'The Store returned 404 on repeated checks. This historical record is retained; the reason for removal is not known.' :
-        notFound ? 'The Store returned 404. Confirmation is pending; this app may have been unpublished or made unavailable. Its recorded details and release history are retained below.' :
-        snap.store_status === 'available' ? 'The Store reports a released version of this snap.' :
-        'Availability has not been confirmed. Recorded details below do not guarantee that this snap can currently be installed.';
-    return `<div class="availability-notice${availabilityClass(snap)}" role="note"><strong>${heading}</strong><p>${description}</p>
-      ${snap.store_missing_since ? `<p>First detected missing: ${formatDate(snap.store_missing_since)}</p>` : ''}
-      ${snap.store_last_seen_at ? `<p>Last confirmed available: ${formatDate(snap.store_last_seen_at)}</p>` : `<p>Last recorded in catalogue: ${formatDate(snap.last_seen_at)}</p>`}
-      ${snap.store_checked_at ? `<p>Last background check: ${formatDate(snap.store_checked_at)}</p>` : ''}</div>`;
+function availabilityLabel(snap: AvailabilityDisplay): string {
+    if (!availabilityClass(snap)) return '';
+    const text = snap.store_status === 'missing' ? 'Missing from Store' : 'Not currently found in the Store; confirmation pending';
+    return `<span class="u-off-screen"> (${text})</span>`;
 }
 
 function safeHref(url: string | undefined): string | undefined {
@@ -266,9 +251,7 @@ function renderLayout(title: string, content: string, activePage: string = '', r
     .snap--missing { background: #f2f2f2; color: #454545; }
     .snap--missing a { color: #454545; }
     .snap--missing .snap-icon, .snap--missing img { filter: grayscale(1); }
-    .snap-availability { display: block; width: fit-content; margin: .4rem 0; padding: .15rem .45rem; background: #e5e5e5; color: #333; font-size: .8rem; border-radius: .2rem; }
-    .availability-notice { padding: 1rem; margin: 1rem 0; border-left: 4px solid #666; }
-    .availability-notice p { margin: .4rem 0 0; }
+    .snap--missing .snap-name { text-decoration: line-through; }
     .snap-header { display: flex; gap: 1.5rem; align-items: flex-start; }
     .snap-card-inner { display: flex; gap: .75rem; align-items: flex-start; }
     .snap-links a { display: inline-block; padding: .375rem .75rem; background: #f7f7f7; border-radius: .25rem; font-size: .875rem; text-decoration: none; margin: .25rem .25rem .25rem 0; }
@@ -860,7 +843,7 @@ function generateIndexContent(
 		const isNewToStore = publishedDate && publishedDate > oneDayAgo;
 		const badgeType = isNewToStore ? 'new' : 'updated';
 		return `<tr class="${availabilityClass(change).trim()}">
-              <td data-heading="Snap">${snapIcon(change.icon_url)}<a href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a>${availabilityBadge(change)}<br><small><a href="/publisher/${escapeHtml(change.origin || '')}" style="color:#666">${escapeHtml(change.publisher || 'Unknown')}</a>${publisherBadge(change.developer_validation)}</small></td>
+              <td data-heading="Snap">${snapIcon(change.icon_url)}<a class="snap-name" href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a>${availabilityLabel(change)}<br><small><a href="/publisher/${escapeHtml(change.origin || '')}" style="color:#666">${escapeHtml(change.publisher || 'Unknown')}</a>${publisherBadge(change.developer_validation)}</small></td>
               <td data-heading="Change"><span class="snap-badge snap-badge--${badgeType}">${badgeType}</span></td>
               <td data-heading="Version"><code>${formatSingleVersion(change.new_version || change.old_version, change.new_revision)}</code></td>
               <td data-heading="When">${timeAgo(snapDate)}<br><small>${formatDate(snapDate)}</small></td>
@@ -961,7 +944,7 @@ function generateSnapCardGrid(snaps: Snap[], heading: string, page = 1, totalPag
             <div class="snap-card-inner">
               ${snapIcon(snap.icon_url, 'large')}
               <div>
-                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>${availabilityBadge(snap)}
+                <h3 class="p-heading--5 u-no-margin--bottom"><a class="snap-name" href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>${availabilityLabel(snap)}
                 <small><a href="/publisher/${escapeHtml(snap.origin || '')}" style="color:#666">${escapeHtml(snap.publisher || 'Unknown')}</a>${publisherBadge(snap.developer_validation)}</small>
               </div>
             </div>
@@ -1000,7 +983,7 @@ function generateUpdatedContent(changes: SnapHistory[], page = 1, totalPages = 1
             <div class="snap-card-inner">
               ${snapIcon(change.icon_url, 'large')}
               <div>
-                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a></h3>${availabilityBadge(change)}
+                <h3 class="p-heading--5 u-no-margin--bottom"><a class="snap-name" href="/snap/${escapeHtml(change.package_name)}">${escapeHtml(change.title || change.package_name)}</a></h3>${availabilityLabel(change)}
                 <small><a href="/publisher/${escapeHtml(change.origin || '')}" style="color:#666">${escapeHtml(change.publisher || 'Unknown')}</a>${publisherBadge(change.developer_validation)}</small>
               </div>
             </div>
@@ -1044,7 +1027,7 @@ function generateSearchContent(query: string, results: Snap[]): string {
             <div class="snap-card-inner">
               ${snapIcon(snap.icon_url, 'large')}
               <div>
-                <h3 class="p-heading--5 u-no-margin--bottom"><a href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>${availabilityBadge(snap)}
+                <h3 class="p-heading--5 u-no-margin--bottom"><a class="snap-name" href="/snap/${escapeHtml(snap.package_name)}">${escapeHtml(snap.title || snap.package_name)}</a></h3>${availabilityLabel(snap)}
                 <p class="u-no-margin--bottom"><small>${escapeHtml(snap.summary || '')}</small></p>
                 <p class="u-no-margin--bottom"><small><a href="/publisher/${escapeHtml(snap.origin || '')}" style="color:#666">${escapeHtml(snap.publisher || 'Unknown')}</a> &middot; <code>${escapeHtml(snap.version || '')}</code></small></p>
               </div>
@@ -1061,7 +1044,7 @@ function generateSearchContent(query: string, results: Snap[]): string {
 }
 
 function publisherSnapIcon(snap: { package_name: string; title: string | null; icon_url: string | null; store_status?: StoreAvailability['store_status']; store_first_404_at?: string | null }): string {
-	const label = escapeHtml((snap.title || snap.package_name) + (snap.store_status === 'missing' ? ' — Missing from Store' : snap.store_status !== 'available' ? ' — Availability unconfirmed' : ''));
+	const label = escapeHtml((snap.title || snap.package_name) + (snap.store_status === 'missing' ? ' — Missing from Store' : snap.store_first_404_at ? ' — Not currently found in the Store' : ''));
 	if (snap.icon_url) {
 		return `<img class="${availabilityClass(snap).trim()}" style="${availabilityClass(snap) ? 'filter:grayscale(1);' : ''}border-radius:4px" src="${escapeHtml(snap.icon_url)}" alt="${label}" title="${label}" width="24" height="24" loading="lazy">`;
 	}
@@ -1149,10 +1132,9 @@ function generateSnapDetailContent(
             <div>
               <h1 class="p-heading--2 u-no-margin--bottom">${escapeHtml(snap.title || snap.package_name)}</h1>
               <p style="color:#666">By <a href="/publisher/${escapeHtml(snap.origin || '')}">${escapeHtml(snap.publisher || 'Unknown')}</a>${publisherBadge(snap.developer_validation)}</p>
-              ${snap.store_status === 'missing' || snap.store_first_404_at ? '<p>Currently unavailable from the Store</p>' : `<a href="https://snapcraft.io/${escapeHtml(snap.package_name)}" class="p-button${snap.store_status === 'available' ? '--positive' : ''}" target="_blank" rel="noopener">View on Snapcraft.io</a>`}
+              ${snap.store_status === 'missing' || snap.store_first_404_at ? `<p title="${snap.store_status === 'missing' ? 'Repeated Store checks returned 404' : 'Store returned 404; confirmation pending'}">Currently unavailable from the Store</p>` : `<a href="https://snapcraft.io/${escapeHtml(snap.package_name)}" class="p-button--positive" target="_blank" rel="noopener">View on Snapcraft.io</a>`}
             </div>
           </div>
-          ${availabilityNotice(snap)}
         </div>
       </div>
     </section>
@@ -1206,6 +1188,8 @@ function generateSnapDetailContent(
           <p style="margin-top:1rem"><span class="meta-label">Published</span>${formatDate(snap.date_published)}</p>
           <p><span class="meta-label">Last updated</span>${formatDate(snap.last_updated)}</p>
           <p><span class="meta-label">First seen</span>${formatDate(snap.first_seen_at)}</p>
+          ${availabilityClass(snap) ? `<p><span class="meta-label">Last seen in Store</span>${formatDate(snap.store_last_seen_at || snap.last_seen_at)}</p>` : ''}
+          ${snap.store_missing_since ? `<p><span class="meta-label">First detected missing</span>${formatDate(snap.store_missing_since)}</p>` : ''}
         </div>
       </div>
     </section>`;
